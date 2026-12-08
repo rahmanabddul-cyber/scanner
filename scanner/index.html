@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan Barcode</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Arial,sans-serif;overflow:hidden}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+.frame{position:fixed;left:50%;top:45%;width:min(82vw,420px);height:min(46vw,230px);min-height:130px;transform:translate(-50%,-50%);border:2px solid #fff;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)}
+#m{position:fixed;left:12px;right:12px;bottom:18px;text-align:center;font-size:14px;line-height:1.5;padding:10px;border-radius:10px;background:rgba(0,0,0,.75)}
+#hasil{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0756a3;padding:20px;text-align:center}
+#kode{font-size:28px;font-weight:800;word-break:break-all}
+button{min-height:48px;padding:0 22px;border:0;border-radius:10px;font-weight:800;font-size:14px;cursor:pointer}
+#manual{display:none;position:fixed;left:12px;right:12px;top:12px;gap:8px}
+#manual input{flex:1;min-height:44px;padding:0 12px;border-radius:10px;border:0;font-size:16px}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video><div class="frame"></div>
+<div id="m">Memulai...</div>
+<div id="hasil"><div>Barcode terbaca:</div><div id="kode"></div>
+<button id="salin">SALIN KODE</button><button id="ulang">SCAN LAGI</button></div>
+
+<script>
+var v=document.getElementById('v'),m=document.getElementById('m'),hasil=document.getElementById('hasil');
+var FMT=['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','codabar','qr_code','data_matrix'];
+var baca=null,stream=null,jalan=false,sibuk=false;
+function s(t){m.textContent=t;}
+window.onerror=function(msg){s('Terjadi kesalahan: '+msg);};
+window.addEventListener('unhandledrejection',function(e){s('Terjadi kesalahan: '+(e.reason&&e.reason.message?e.reason.message:e.reason));});
+
+/* Muat ZXing dari beberapa sumber, dengan batas waktu 8 detik per sumber */
+var SUMBER=[
+ 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
+ 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'
+];
+function muatSatu(url){
+ return new Promise(function(res,rej){
+  var sc=document.createElement('script'),t=setTimeout(function(){sc.remove();rej(new Error('waktu habis'));},8000);
+  sc.src=url;
+  sc.onload=function(){clearTimeout(t);window.ZXing?res():rej(new Error('kosong'));};
+  sc.onerror=function(){clearTimeout(t);rej(new Error('diblokir'));};
+  document.head.appendChild(sc);
+ });
+}
+function muatZXing(){
+ if(window.ZXing)return Promise.resolve();
+ var i=0;
+ function coba(){
+  if(i>=SUMBER.length)return Promise.reject(new Error('Pustaka pemindai tidak bisa dimuat (kemungkinan diblokir jaringan atau ekstensi pemblokir iklan). Coba buka dari HP dengan data seluler, atau matikan pemblokir iklan.'));
+  s('Memuat pemindai ('+(i+1)+'/'+SUMBER.length+')...');
+  return muatSatu(SUMBER[i++]).catch(coba);
+ }
+ return coba();
+}
+function pakaiZX(){
+ var Z=window.ZXing,h=new Map();
+ h.set(Z.DecodeHintType.TRY_HARDER,true);
+ var r=new Z.MultiFormatReader();r.setHints(h);
+ var cv=document.createElement('canvas'),c=cv.getContext('2d');
+ baca=function(){
+  var w=v.videoWidth,hh=v.videoHeight;if(!w)return Promise.resolve('');
+  var k=Math.min(1,1280/Math.max(w,hh));cv.width=w*k;cv.height=hh*k;
+  c.drawImage(v,0,0,cv.width,cv.height);
+  try{return Promise.resolve(r.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)))).getText());}
+  catch(e){return Promise.resolve('');}
+ };
+}
+function siap(){
+ if('BarcodeDetector' in window&&BarcodeDetector.getSupportedFormats){
+  return BarcodeDetector.getSupportedFormats().then(function(f){
+   var pk=FMT.filter(function(x){return f.indexOf(x)>-1;});
+   if(!pk.length)throw new Error('format');
+   var d=new BarcodeDetector({formats:pk});
+   baca=function(){return d.detect(v).then(function(r){return r.length?r[0].rawValue:'';});};
+  }).catch(function(){return muatZXing().then(pakaiZX);});
+ }
+ return muatZXing().then(pakaiZX);
+}
+
+function mulai(){
+ hasil.style.display='none';
+ if(!window.isSecureContext){s('Halaman harus dibuka lewat alamat https.');return;}
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){s('Browser ini tidak mendukung kamera.');return;}
+ s('Meminta izin kamera... tekan IZINKAN jika muncul pertanyaan di atas layar.');
+ navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false})
+ .then(function(st){stream=st;v.srcObject=st;return v.play();})
+ .then(function(){jalan=true;s('Arahkan barcode ke dalam kotak.');loop();})
+ .catch(function(e){
+  var n=e&&e.name;
+  if(n==='NotAllowedError')s('Izin kamera ditolak. Klik ikon gembok di bar alamat, ubah Kamera menjadi Izinkan, lalu muat ulang.');
+  else if(n==='NotFoundError')s('Kamera tidak ditemukan di perangkat ini. Coba dari HP.');
+  else if(n==='NotReadableError')s('Kamera sedang dipakai aplikasi lain (WhatsApp, Zoom, Teams, dll). Tutup aplikasi itu lalu muat ulang.');
+  else s('Kamera tidak bisa dibuka: '+(n||e));
+ });
+}
+function loop(){
+ if(!jalan)return;
+ if(!sibuk&&v.readyState>=2){
+  sibuk=true;
+  baca().then(function(t){sibuk=false;if(t&&jalan)selesai(t);}).catch(function(){sibuk=false;});
+ }
+ setTimeout(loop,150);
+}
+function selesai(t){
+ jalan=false;
+ if(stream)stream.getTracks().forEach(function(x){x.stop();});
+ if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
+ var terkirim=false;
+ try{if(window.opener&&!window.opener.closed){window.opener.postMessage({type:'ci-scan',kode:t},'*');terkirim=true;}}catch(e){}
+ document.getElementById('kode').textContent=t;
+ if(terkirim){s('Terkirim ke aplikasi. Menutup...');setTimeout(function(){window.close();},400);}
+ setTimeout(function(){hasil.style.display='flex';},terkirim?900:0);
+}
+document.getElementById('salin').onclick=function(){
+ var t=document.getElementById('kode').textContent;
+ if(navigator.clipboard)navigator.clipboard.writeText(t);
+ this.textContent='TERSALIN ✓';
+};
+document.getElementById('ulang').onclick=function(){document.getElementById('salin').textContent='SALIN KODE';mulai();};
+
+s('Menyiapkan pemindai...');
+siap().then(mulai).catch(function(e){s(e&&e.message?e.message:'Pemindai tidak dapat dimuat.');});
+</script></body></html>
