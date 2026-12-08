@@ -83,7 +83,13 @@ function mulai(){
  s('Meminta izin kamera... tekan IZINKAN jika muncul pertanyaan di atas layar.');
  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false})
  .then(function(st){stream=st;v.srcObject=st;return v.play();})
- .then(function(){jalan=true;s('Arahkan barcode ke dalam kotak.');loop();})
+.then(function(){
+  kandidat='';hitung=0;mulaiScan=0;
+  jalan=true;
+  s('Menyiapkan kamera... (v7)');
+  setTimeout(function(){if(jalan)s('Arahkan barcode ke dalam kotak. (v7)');},2000);
+  loop();
+})
  .catch(function(e){
   var n=e&&e.name;
   if(n==='NotAllowedError')s('Izin kamera ditolak. Klik ikon gembok di bar alamat, ubah Kamera menjadi Izinkan, lalu muat ulang.');
@@ -92,11 +98,11 @@ function mulai(){
   else s('Kamera tidak bisa dibuka: '+(n||e));
  });
 }
-var MIN_PANJANG=7,PERLU_SAMA=6,MIN_DURASI=1200,kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
+var MIN_PANJANG=7,PERLU_SAMA=6,MIN_DURASI=1200,WARMUP=2000,kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
 function loop(){
  if(!jalan)return;
- if(!mulaiScan)mulaiScan=Date.now();
- if(!sibuk&&v.readyState>=2&&Date.now()-mulaiScan>1000){
+ if(!mulaiScan&&v.videoWidth>0&&v.currentTime>0)mulaiScan=Date.now();
+ if(mulaiScan&&!sibuk&&Date.now()-mulaiScan>WARMUP){
   sibuk=true;
   baca().then(function(t){
    sibuk=false;
