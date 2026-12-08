@@ -20,7 +20,7 @@ button{min-height:48px;padding:0 22px;border:0;border-radius:10px;font-weight:80
 
 <script>
 var v=document.getElementById('v'),m=document.getElementById('m'),hasil=document.getElementById('hasil');
-var FMT=['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','codabar','qr_code','data_matrix'];
+var FMT=['code_128','code_39','ean_13','ean_8','upc_a','qr_code','data_matrix'];
 var baca=null,stream=null,jalan=false,sibuk=false;
 function s(t){m.textContent=t;}
 window.onerror=function(msg){s('Terjadi kesalahan: '+msg);};
@@ -53,6 +53,7 @@ function muatZXing(){
 function pakaiZX(){
  var Z=window.ZXing,h=new Map();
  h.set(Z.DecodeHintType.TRY_HARDER,true);
+  h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.QR_CODE,Z.BarcodeFormat.DATA_MATRIX]);
  var r=new Z.MultiFormatReader();r.setHints(h);
  var cv=document.createElement('canvas'),c=cv.getContext('2d');
  baca=function(){
@@ -91,11 +92,22 @@ function mulai(){
   else s('Kamera tidak bisa dibuka: '+(n||e));
  });
 }
+var MIN_PANJANG=5,PERLU_SAMA=3,kandidat='',hitung=0,waktuKand=0;
 function loop(){
  if(!jalan)return;
  if(!sibuk&&v.readyState>=2){
   sibuk=true;
-  baca().then(function(t){sibuk=false;if(t&&jalan)selesai(t);}).catch(function(){sibuk=false;});
+  baca().then(function(t){
+   sibuk=false;
+   if(!jalan)return;
+   t=String(t||'').trim();
+   if(t.length>=MIN_PANJANG){
+    var now=Date.now();
+    if(t===kandidat&&now-waktuKand<1500)hitung++;else{kandidat=t;hitung=1;}
+    waktuKand=now;
+    if(hitung>=PERLU_SAMA){kandidat='';hitung=0;selesai(t);return;}
+   }
+  }).catch(function(){sibuk=false;});
  }
  setTimeout(loop,150);
 }
@@ -105,9 +117,9 @@ function selesai(t){
  if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
  document.getElementById('kode').textContent=t;
  hasil.style.display='flex';
- var q=new URLSearchParams(location.search),balik=q.get('balik'),lok=q.get('lokasi')||'';
+ var q=new URLSearchParams(location.search),balik=q.get('balik'),lok=q.get('lokasi')||'',fs=q.get('fs')||'0';
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
-  var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok);
+  var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
   var a=document.createElement('a');
   a.href=tujuan;a.id='bukaApp';a.textContent='BUKA DI APLIKASI';
   a.style.cssText='display:block;padding:14px 22px;border-radius:10px;background:#fff;color:#0756a3;font-weight:800;text-decoration:none';
