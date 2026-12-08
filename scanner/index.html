@@ -127,18 +127,15 @@ function selesai(t){
  jalan=false;
  if(stream)stream.getTracks().forEach(function(x){x.stop();});
  if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
- document.getElementById('kode').textContent=t;
- hasil.style.display='flex';
  var q=new URLSearchParams(location.search),balik=q.get('balik'),lok=q.get('lokasi')||'',fs=q.get('fs')||'0';
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
   var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
-  var a=document.createElement('a');
-  a.href=tujuan;a.id='bukaApp';a.textContent='BUKA DI APLIKASI';
-  a.style.cssText='display:block;padding:14px 22px;border-radius:10px;background:#fff;color:#0756a3;font-weight:800;text-decoration:none';
-  hasil.appendChild(a);
-  setTimeout(function(){location.href=tujuan;},600);
+  s('Terbaca: '+t+' — membuka barang...');
+  location.replace(tujuan);
   return;
  }
+ document.getElementById('kode').textContent=t;
+ hasil.style.display='flex';
  try{if(window.opener&&!window.opener.closed){window.opener.postMessage({type:'ci-scan',tipe:'scan-hasil',kode:t},'*');}}catch(e){}
 }
 document.getElementById('salin').onclick=function(){
