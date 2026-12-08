@@ -103,11 +103,9 @@ function selesai(t){
  jalan=false;
  if(stream)stream.getTracks().forEach(function(x){x.stop();});
  if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
- var terkirim=false;
- try{if(window.opener&&!window.opener.closed){window.opener.postMessage({type:'ci-scan',kode:t},'*');terkirim=true;}}catch(e){}
+ try{if(window.opener&&!window.opener.closed){window.opener.postMessage({type:'ci-scan',tipe:'scan-hasil',kode:t},'*');}}catch(e){}
  document.getElementById('kode').textContent=t;
- if(terkirim){s('Terkirim ke aplikasi. Menutup...');setTimeout(function(){window.close();},400);}
- setTimeout(function(){hasil.style.display='flex';},terkirim?900:0);
+ hasil.style.display='flex';
 }
 document.getElementById('salin').onclick=function(){
  var t=document.getElementById('kode').textContent;
