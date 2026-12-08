@@ -92,20 +92,26 @@ function mulai(){
   else s('Kamera tidak bisa dibuka: '+(n||e));
  });
 }
-var MIN_PANJANG=5,PERLU_SAMA=3,kandidat='',hitung=0,waktuKand=0;
+var MIN_PANJANG=7,PERLU_SAMA=6,MIN_DURASI=1200,kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
 function loop(){
  if(!jalan)return;
- if(!sibuk&&v.readyState>=2){
+ if(!mulaiScan)mulaiScan=Date.now();
+ if(!sibuk&&v.readyState>=2&&Date.now()-mulaiScan>1000){
   sibuk=true;
   baca().then(function(t){
    sibuk=false;
    if(!jalan)return;
    t=String(t||'').trim();
+   var now=Date.now();
    if(t.length>=MIN_PANJANG){
-    var now=Date.now();
-    if(t===kandidat&&now-waktuKand<1500)hitung++;else{kandidat=t;hitung=1;}
+    if(t===kandidat&&now-waktuKand<800){hitung++;}
+    else{kandidat=t;hitung=1;mulaiKand=now;}
     waktuKand=now;
-    if(hitung>=PERLU_SAMA){kandidat='';hitung=0;selesai(t);return;}
+    if(hitung>=PERLU_SAMA&&now-mulaiKand>=MIN_DURASI){
+     kandidat='';hitung=0;mulaiScan=0;
+     selesai(t);
+     return;
+    }
    }
   }).catch(function(){sibuk=false;});
  }
