@@ -22,7 +22,7 @@ button{min-height:48px;padding:0 22px;border:0;border-radius:10px;font-weight:80
 <script>
 var v=document.getElementById('v'),m=document.getElementById('m'),hasil=document.getElementById('hasil');
 var FMT=['code_128','code_39','ean_13','ean_8','upc_a','qr_code','data_matrix'];
-var baca=null,stream=null,jalan=false,sibuk=false;
+var baca=null,stream=null,jalan=false,sibuk=false,pakaiNative=false;
 function s(t){m.textContent=t;}
 window.onerror=function(msg){s('Terjadi kesalahan: '+msg);};
 window.addEventListener('unhandledrejection',function(e){s('Terjadi kesalahan: '+(e.reason&&e.reason.message?e.reason.message:e.reason));});
@@ -52,6 +52,7 @@ function muatZXing(){
  return coba();
 }
 function pakaiZX(){
+ pakaiNative=false;
  var Z=window.ZXing,h=new Map();
  h.set(Z.DecodeHintType.TRY_HARDER,true);
   h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.QR_CODE,Z.BarcodeFormat.DATA_MATRIX]);
@@ -71,6 +72,7 @@ function siap(){
    var pk=FMT.filter(function(x){return f.indexOf(x)>-1;});
    if(!pk.length)throw new Error('format');
    var d=new BarcodeDetector({formats:pk});
+   pakaiNative=true;
    baca=function(){return d.detect(v).then(function(r){return r.length?r[0].rawValue:'';});};
   }).catch(function(){return muatZXing().then(pakaiZX);});
  }
@@ -88,8 +90,7 @@ function mulai(){
 .then(function(){
   kandidat='';hitung=0;mulaiScan=0;
   jalan=true;
-  s('Menyiapkan kamera... (v7)');
-  setTimeout(function(){if(jalan)s('Arahkan barcode ke dalam kotak. (v7)');},2000);
+  s('Arahkan barcode ke dalam kotak. (v8)');
   loop();
 })
  .catch(function(e){
@@ -100,7 +101,12 @@ function mulai(){
   else s('Kamera tidak bisa dibuka: '+(n||e));
  });
 }
-var MIN_PANJANG=7,PERLU_SAMA=6,MIN_DURASI=1200,WARMUP=2000,kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
+
+/* Pengaman salah baca dilonggarkan agar responsif */
+var MIN_PANJANG=7,MIN_DURASI=250,WARMUP=500,JEDA_LOOP=40,
+    kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
+function perluSama(){return pakaiNative?2:3;}
+
 function loop(){
  if(!jalan)return;
  if(!mulaiScan&&v.videoWidth>0&&v.currentTime>0)mulaiScan=Date.now();
@@ -112,10 +118,10 @@ function loop(){
    t=String(t||'').trim();
    var now=Date.now();
    if(t.length>=MIN_PANJANG){
-    if(t===kandidat&&now-waktuKand<800){hitung++;}
+    if(t===kandidat&&now-waktuKand<600){hitung++;}
     else{kandidat=t;hitung=1;mulaiKand=now;}
     waktuKand=now;
-    if(hitung>=PERLU_SAMA&&now-mulaiKand>=MIN_DURASI){
+    if(hitung>=perluSama()&&now-mulaiKand>=MIN_DURASI){
      kandidat='';hitung=0;mulaiScan=0;
      selesai(t);
      return;
@@ -123,34 +129,70 @@ function loop(){
    }
   }).catch(function(){sibuk=false;});
  }
- setTimeout(loop,150);
+ setTimeout(loop,JEDA_LOOP);
 }
 
-/* ===== Bunyi "tit" saat barcode terbaca ===== */
-var audioCtx=null;
+/* ===== Bunyi "tit" saat barcode terbaca (keras & jelas) ===== */
+var audioCtx=null,komp=null,audioCadangan=null;
+
+/* Bunyi cadangan: berkas WAV dibuat sendiri, diputar lewat elemen <audio> */
+function buatWav(){
+ var rate=22050,dur=0.22,n=Math.floor(rate*dur),buf=new ArrayBuffer(44+n*2),d=new DataView(buf);
+ function tulis(o,str){for(var i=0;i<str.length;i++)d.setUint8(o+i,str.charCodeAt(i));}
+ tulis(0,'RIFF');d.setUint32(4,36+n*2,true);tulis(8,'WAVE');tulis(12,'fmt ');
+ d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
+ d.setUint32(24,rate,true);d.setUint32(28,rate*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);
+ tulis(36,'data');d.setUint32(40,n*2,true);
+ for(var i=0;i<n;i++){
+  var t=i/rate,env=Math.min(1,i/(rate*0.005),(n-i)/(rate*0.02));
+  var sq=Math.sin(2*Math.PI*2000*t)>0?1:-1;
+  d.setInt16(44+i*2,sq*env*0.9*32767,true);
+ }
+ var bin='',bytes=new Uint8Array(buf);
+ for(var j=0;j<bytes.length;j++)bin+=String.fromCharCode(bytes[j]);
+ return 'data:audio/wav;base64,'+btoa(bin);
+}
+try{audioCadangan=new Audio(buatWav());audioCadangan.preload='auto';audioCadangan.volume=1;}catch(e){}
+
 function siapkanAudio(){
  try{
   var AC=window.AudioContext||window.webkitAudioContext;
-  if(AC&&!audioCtx)audioCtx=new AC();
-  if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();
+  if(AC&&!audioCtx){
+   audioCtx=new AC();
+   komp=audioCtx.createDynamicsCompressor();
+   komp.connect(audioCtx.destination);
+  }
+  if(audioCtx&&audioCtx.state==='suspended')return audioCtx.resume();
  }catch(e){}
+ return Promise.resolve();
 }
-siapkanAudio();  /* coba langsung; bila diblokir browser, diaktifkan saat layar disentuh */
+siapkanAudio();
 ['pointerdown','touchend','click','keydown'].forEach(function(j){
  document.addEventListener(j,siapkanAudio,true);
 });
+
+function nadaTit(){
+ var t=audioCtx.currentTime;
+ var o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type='square';o.frequency.value=2000;
+ g.gain.setValueAtTime(0,t);
+ g.gain.linearRampToValueAtTime(1,t+0.005);
+ g.gain.setValueAtTime(1,t+0.19);
+ g.gain.linearRampToValueAtTime(0,t+0.22);
+ o.connect(g);g.connect(komp||audioCtx.destination);
+ o.start(t);o.stop(t+0.23);
+}
 function bunyiTit(){
+ var bunyi=false;
  try{
-  siapkanAudio();
-  if(!audioCtx)return;
-  var o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;
-  o.type='square';o.frequency.value=1800;
-  g.gain.setValueAtTime(0.0001,t);
-  g.gain.exponentialRampToValueAtTime(0.3,t+0.01);
-  g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);
-  o.connect(g);g.connect(audioCtx.destination);
-  o.start(t);o.stop(t+0.18);
+  if(audioCtx&&audioCtx.state==='running'){nadaTit();bunyi=true;}
+  else if(audioCtx){
+   siapkanAudio().then(function(){if(audioCtx.state==='running')nadaTit();});
+  }
  }catch(e){}
+ if(!bunyi&&audioCadangan){
+  try{audioCadangan.currentTime=0;var p=audioCadangan.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+ }
 }
 
 function selesai(t){
@@ -163,8 +205,7 @@ function selesai(t){
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
   var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
   s('Terbaca: '+t+' — membuka barang...');
-  /* jeda singkat agar bunyi "tit" sempat terdengar sebelum pindah halaman */
-  setTimeout(function(){location.replace(tujuan);},350);
+  setTimeout(function(){location.replace(tujuan);},450);
   return;
  }
  document.getElementById('kode').textContent=t;
