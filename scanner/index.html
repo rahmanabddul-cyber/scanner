@@ -22,7 +22,7 @@ button{min-height:48px;padding:0 22px;border:0;border-radius:10px;font-weight:80
 <script>
 var v=document.getElementById('v'),m=document.getElementById('m'),hasil=document.getElementById('hasil');
 var FMT=['code_128','code_39','ean_13','ean_8','upc_a','qr_code','data_matrix'];
-var baca=null,stream=null,jalan=false,sibuk=false,pakaiNative=false;
+var baca=null,stream=null,jalan=false,sibuk=false,siapP=null;
 function s(t){m.textContent=t;}
 window.onerror=function(msg){s('Terjadi kesalahan: '+msg);};
 window.addEventListener('unhandledrejection',function(e){s('Terjadi kesalahan: '+(e.reason&&e.reason.message?e.reason.message:e.reason));});
@@ -51,17 +51,38 @@ function muatZXing(){
  }
  return coba();
 }
+
+/* ===== Gambar area kotak (plus margin) ke canvas; tiap ke-4 kali frame penuh ===== */
+var cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),urutan=0;
+function gambar(){
+ var w=v.videoWidth,h=v.videoHeight;
+ if(!w||!h)return false;
+ urutan++;
+ var sx=0,sy=0,sw=w,sh=h;
+ if(urutan%4!==0){
+  var fr=document.querySelector('.frame').getBoundingClientRect();
+  var W=window.innerWidth,H=window.innerHeight,sc=Math.max(W/w,H/h);
+  var ox=(W-w*sc)/2,oy=(H-h*sc)/2;
+  var mx=fr.width*0.15,my=fr.height*0.30;
+  sx=(fr.left-mx-ox)/sc;sy=(fr.top-my-oy)/sc;
+  sw=(fr.width+2*mx)/sc;sh=(fr.height+2*my)/sc;
+  sx=Math.max(0,sx);sy=Math.max(0,sy);
+  sw=Math.min(w-sx,sw);sh=Math.min(h-sy,sh);
+  if(sw<60||sh<60){sx=0;sy=0;sw=w;sh=h;}
+ }
+ var k=Math.min(1,960/Math.max(sw,sh));
+ cv.width=Math.max(1,Math.round(sw*k));cv.height=Math.max(1,Math.round(sh*k));
+ cx.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height);
+ return true;
+}
+
 function pakaiZX(){
- pakaiNative=false;
  var Z=window.ZXing,h=new Map();
  h.set(Z.DecodeHintType.TRY_HARDER,true);
-  h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.QR_CODE,Z.BarcodeFormat.DATA_MATRIX]);
+ h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.QR_CODE,Z.BarcodeFormat.DATA_MATRIX]);
  var r=new Z.MultiFormatReader();r.setHints(h);
- var cv=document.createElement('canvas'),c=cv.getContext('2d');
  baca=function(){
-  var w=v.videoWidth,hh=v.videoHeight;if(!w)return Promise.resolve('');
-  var k=Math.min(1,1280/Math.max(w,hh));cv.width=w*k;cv.height=hh*k;
-  c.drawImage(v,0,0,cv.width,cv.height);
+  if(!gambar())return Promise.resolve('');
   try{return Promise.resolve(r.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)))).getText());}
   catch(e){return Promise.resolve('');}
  };
@@ -72,28 +93,43 @@ function siap(){
    var pk=FMT.filter(function(x){return f.indexOf(x)>-1;});
    if(!pk.length)throw new Error('format');
    var d=new BarcodeDetector({formats:pk});
-   pakaiNative=true;
-   baca=function(){return d.detect(v).then(function(r){return r.length?r[0].rawValue:'';});};
+   baca=function(){
+    if(!gambar())return Promise.resolve('');
+    return d.detect(cv).then(function(r){return r.length?r[0].rawValue:'';});
+   };
   }).catch(function(){return muatZXing().then(pakaiZX);});
  }
  return muatZXing().then(pakaiZX);
 }
 
+/* ===== Kamera dan pemindai disiapkan bersamaan ===== */
 function mulai(){
  hasil.style.display='none';
  var fr=document.querySelector('.frame');if(fr)fr.classList.remove('ok');
  if(!window.isSecureContext){s('Halaman harus dibuka lewat alamat https.');return;}
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){s('Browser ini tidak mendukung kamera.');return;}
  s('Meminta izin kamera... tekan IZINKAN jika muncul pertanyaan di atas layar.');
- navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false})
- .then(function(st){stream=st;v.srcObject=st;return v.play();})
-.then(function(){
-  kandidat='';hitung=0;mulaiScan=0;
+ navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})
+ .then(function(st){
+  stream=st;v.srcObject=st;
+  try{
+   var tr=st.getVideoTracks()[0],cap=tr.getCapabilities?tr.getCapabilities():{};
+   if(cap.focusMode&&cap.focusMode.indexOf('continuous')>-1)
+    tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(function(){});
+  }catch(e){}
+  return v.play();
+ })
+ .then(function(){
+  return siapP.catch(function(e){throw {pustaka:true,message:(e&&e.message)||'Pemindai tidak dapat dimuat.'};});
+ })
+ .then(function(){
+  kandidat='';hitung=0;
   jalan=true;
-  s('Arahkan barcode ke dalam kotak. (v8)');
-  loop();
-})
+  s('Arahkan barcode ke dalam kotak. (v9)');
+  jadwal();
+ })
  .catch(function(e){
+  if(e&&e.pustaka){s(e.message);return;}
   var n=e&&e.name;
   if(n==='NotAllowedError')s('Izin kamera ditolak. Klik ikon gembok di bar alamat, ubah Kamera menjadi Izinkan, lalu muat ulang.');
   else if(n==='NotFoundError')s('Kamera tidak ditemukan di perangkat ini. Coba dari HP.');
@@ -102,34 +138,43 @@ function mulai(){
  });
 }
 
-/* Pengaman salah baca dilonggarkan agar responsif */
-var MIN_PANJANG=7,MIN_DURASI=250,WARMUP=500,JEDA_LOOP=40,
-    kandidat='',hitung=0,waktuKand=0,mulaiKand=0,mulaiScan=0;
-function perluSama(){return pakaiNative?2:3;}
+/* ===== Aturan penerimaan hasil scan ===== */
+var MIN_PANJANG=7,PERLU_SAMA=2,kandidat='',hitung=0,waktuKand=0;
 
+/* EAN-8 / UPC-A / EAN-13 dengan digit pemeriksa valid: aman diterima langsung */
+function digitValid(t){
+ if(!/^\d+$/.test(t)||[8,12,13].indexOf(t.length)<0)return false;
+ var d=t.split('').map(Number),cek=d.pop(),sum=0;
+ for(var i=d.length-1,k=0;i>=0;i--,k++)sum+=d[i]*((k%2===0)?3:1);
+ return (10-(sum%10))%10===cek;
+}
+
+/* Pembacaan mengikuti frame kamera (lebih cepat dari timer) */
+function jadwal(){
+ if(!jalan)return;
+ if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(loop);
+ else requestAnimationFrame(loop);
+}
 function loop(){
  if(!jalan)return;
- if(!mulaiScan&&v.videoWidth>0&&v.currentTime>0)mulaiScan=Date.now();
- if(mulaiScan&&!sibuk&&Date.now()-mulaiScan>WARMUP){
-  sibuk=true;
-  baca().then(function(t){
-   sibuk=false;
-   if(!jalan)return;
-   t=String(t||'').trim();
-   var now=Date.now();
-   if(t.length>=MIN_PANJANG){
-    if(t===kandidat&&now-waktuKand<600){hitung++;}
-    else{kandidat=t;hitung=1;mulaiKand=now;}
-    waktuKand=now;
-    if(hitung>=perluSama()&&now-mulaiKand>=MIN_DURASI){
-     kandidat='';hitung=0;mulaiScan=0;
-     selesai(t);
-     return;
-    }
+ jadwal();
+ if(sibuk||!baca||v.readyState<2||!v.videoWidth)return;
+ sibuk=true;
+ baca().then(function(t){
+  sibuk=false;
+  if(!jalan)return;
+  t=String(t||'').trim();
+  var now=Date.now();
+  if(t.length>=MIN_PANJANG){
+   if(t===kandidat&&now-waktuKand<700){hitung++;}
+   else{kandidat=t;hitung=1;}
+   waktuKand=now;
+   if(hitung>=PERLU_SAMA||digitValid(t)){
+    kandidat='';hitung=0;
+    selesai(t);
    }
-  }).catch(function(){sibuk=false;});
- }
- setTimeout(loop,JEDA_LOOP);
+  }
+ }).catch(function(){sibuk=false;});
 }
 
 /* ===== Bunyi "tit" saat barcode terbaca (keras & jelas) ===== */
@@ -205,7 +250,7 @@ function selesai(t){
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
   var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
   s('Terbaca: '+t+' — membuka barang...');
-  setTimeout(function(){location.replace(tujuan);},450);
+  setTimeout(function(){location.replace(tujuan);},300);
   return;
  }
  document.getElementById('kode').textContent=t;
@@ -220,5 +265,7 @@ document.getElementById('salin').onclick=function(){
 document.getElementById('ulang').onclick=function(){document.getElementById('salin').textContent='SALIN KODE';mulai();};
 
 s('Menyiapkan pemindai...');
-siap().then(mulai).catch(function(e){s(e&&e.message?e.message:'Pemindai tidak dapat dimuat.');});
+siapP=siap();
+siapP.catch(function(e){s(e&&e.message?e.message:'Pemindai tidak dapat dimuat.');});
+mulai();
 </script></body></html>
