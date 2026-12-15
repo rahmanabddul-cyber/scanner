@@ -6,6 +6,7 @@
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Arial,sans-serif;overflow:hidden}
 video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 .frame{position:fixed;left:50%;top:45%;width:min(82vw,420px);height:min(46vw,230px);min-height:130px;transform:translate(-50%,-50%);border:2px solid #fff;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)}
+.frame.ok{border-color:#22c55e;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),0 0 28px 6px rgba(34,197,94,.9)}
 #m{position:fixed;left:12px;right:12px;bottom:18px;text-align:center;font-size:14px;line-height:1.5;padding:10px;border-radius:10px;background:rgba(0,0,0,.75)}
 #hasil{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0756a3;padding:20px;text-align:center}
 #kode{font-size:28px;font-weight:800;word-break:break-all}
@@ -78,6 +79,7 @@ function siap(){
 
 function mulai(){
  hasil.style.display='none';
+ var fr=document.querySelector('.frame');if(fr)fr.classList.remove('ok');
  if(!window.isSecureContext){s('Halaman harus dibuka lewat alamat https.');return;}
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){s('Browser ini tidak mendukung kamera.');return;}
  s('Meminta izin kamera... tekan IZINKAN jika muncul pertanyaan di atas layar.');
@@ -123,15 +125,46 @@ function loop(){
  }
  setTimeout(loop,150);
 }
+
+/* ===== Bunyi "tit" saat barcode terbaca ===== */
+var audioCtx=null;
+function siapkanAudio(){
+ try{
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(AC&&!audioCtx)audioCtx=new AC();
+  if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();
+ }catch(e){}
+}
+siapkanAudio();  /* coba langsung; bila diblokir browser, diaktifkan saat layar disentuh */
+['pointerdown','touchend','click','keydown'].forEach(function(j){
+ document.addEventListener(j,siapkanAudio,true);
+});
+function bunyiTit(){
+ try{
+  siapkanAudio();
+  if(!audioCtx)return;
+  var o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;
+  o.type='square';o.frequency.value=1800;
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.3,t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);
+  o.connect(g);g.connect(audioCtx.destination);
+  o.start(t);o.stop(t+0.18);
+ }catch(e){}
+}
+
 function selesai(t){
  jalan=false;
  if(stream)stream.getTracks().forEach(function(x){x.stop();});
+ bunyiTit();
  if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
+ var fr=document.querySelector('.frame');if(fr)fr.classList.add('ok');
  var q=new URLSearchParams(location.search),balik=q.get('balik'),lok=q.get('lokasi')||'',fs=q.get('fs')||'0';
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
   var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
   s('Terbaca: '+t+' — membuka barang...');
-  location.replace(tujuan);
+  /* jeda singkat agar bunyi "tit" sempat terdengar sebelum pindah halaman */
+  setTimeout(function(){location.replace(tujuan);},350);
   return;
  }
  document.getElementById('kode').textContent=t;
