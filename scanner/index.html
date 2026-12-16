@@ -109,6 +109,7 @@ function mulai(){
  if(!window.isSecureContext){s('Halaman harus dibuka lewat alamat https.');return;}
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){s('Browser ini tidak mendukung kamera.');return;}
  s('Meminta izin kamera... tekan IZINKAN jika muncul pertanyaan di atas layar.');
+ siapkanAudio(); /* coba buka kunci audio sedini mungkin */
  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})
  .then(function(st){
   stream=st;v.srcObject=st;
@@ -120,12 +121,13 @@ function mulai(){
   return v.play();
  })
  .then(function(){
+  siapkanAudio(); /* kamera sudah jalan: coba lagi buka kunci audio */
   return siapP.catch(function(e){throw {pustaka:true,message:(e&&e.message)||'Pemindai tidak dapat dimuat.'};});
  })
  .then(function(){
   kandidat='';hitung=0;
   jalan=true;
-  s('Arahkan barcode ke dalam kotak. (v9)');
+  s('Arahkan barcode ke dalam kotak. (v10)');
   jadwal();
  })
  .catch(function(e){
@@ -177,24 +179,31 @@ function loop(){
  }).catch(function(){sibuk=false;});
 }
 
-/* ===== Bunyi "tit" saat barcode terbaca (keras & jelas) ===== */
-var audioCtx=null,komp=null,audioCadangan=null;
+/* ===== Bunyi "tit" saat barcode terbaca =====
+   Perbaikan anti-sember:
+   - gelombang SINE (bukan square: square penuh harmonik kasar dan mudah pecah di speaker HP)
+   - volume tidak penuh (0.8) + limiter agar tidak clipping
+   - bunyi cadangan (WAV) juga sine 44.1 kHz dengan envelope halus
+   - bunyi dimulai SEBELUM kamera dimatikan (mematikan kamera bisa mengubah mode audio HP)
+   - halaman tidak pindah sebelum bunyi selesai */
+var audioCtx=null,limiter=null,audioCadangan=null,sedangBunyi=false;
+var NADA_HZ=2200,NADA_DETIK=0.18,NADA_VOL=0.8;
 
 /* Bunyi cadangan: berkas WAV dibuat sendiri, diputar lewat elemen <audio> */
 function buatWav(){
- var rate=22050,dur=0.22,n=Math.floor(rate*dur),buf=new ArrayBuffer(44+n*2),d=new DataView(buf);
+ var rate=44100,n=Math.floor(rate*(NADA_DETIK+0.02)),buf=new ArrayBuffer(44+n*2),d=new DataView(buf);
  function tulis(o,str){for(var i=0;i<str.length;i++)d.setUint8(o+i,str.charCodeAt(i));}
  tulis(0,'RIFF');d.setUint32(4,36+n*2,true);tulis(8,'WAVE');tulis(12,'fmt ');
  d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
  d.setUint32(24,rate,true);d.setUint32(28,rate*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);
  tulis(36,'data');d.setUint32(40,n*2,true);
+ var atk=rate*0.010,rel=rate*0.050;
  for(var i=0;i<n;i++){
-  var t=i/rate,env=Math.min(1,i/(rate*0.005),(n-i)/(rate*0.02));
-  var sq=Math.sin(2*Math.PI*2000*t)>0?1:-1;
-  d.setInt16(44+i*2,sq*env*0.9*32767,true);
+  var t=i/rate,env=Math.min(1,i/atk,(n-i)/rel);
+  d.setInt16(44+i*2,Math.sin(2*Math.PI*NADA_HZ*t)*env*NADA_VOL*32767,true);
  }
  var bin='',bytes=new Uint8Array(buf);
- for(var j=0;j<bytes.length;j++)bin+=String.fromCharCode(bytes[j]);
+ for(var j=0;j<bytes.length;j+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(j,j+8192));
  return 'data:audio/wav;base64,'+btoa(bin);
 }
 try{audioCadangan=new Audio(buatWav());audioCadangan.preload='auto';audioCadangan.volume=1;}catch(e){}
@@ -204,53 +213,80 @@ function siapkanAudio(){
   var AC=window.AudioContext||window.webkitAudioContext;
   if(AC&&!audioCtx){
    audioCtx=new AC();
-   komp=audioCtx.createDynamicsCompressor();
-   komp.connect(audioCtx.destination);
+   limiter=audioCtx.createDynamicsCompressor();
+   limiter.threshold.value=-6;
+   limiter.knee.value=0;
+   limiter.ratio.value=20;
+   limiter.attack.value=0.001;
+   limiter.release.value=0.05;
+   limiter.connect(audioCtx.destination);
   }
-  if(audioCtx&&audioCtx.state==='suspended')return audioCtx.resume();
+  if(audioCtx&&audioCtx.state==='suspended'){
+   return audioCtx.resume().then(function(){
+    /* bunyi senyap 1 sampel: syarat pembuka kunci audio di iOS/Safari */
+    try{
+     var b=audioCtx.createBuffer(1,1,22050),sr=audioCtx.createBufferSource();
+     sr.buffer=b;sr.connect(audioCtx.destination);sr.start(0);
+    }catch(e){}
+   }).catch(function(){});
+  }
  }catch(e){}
  return Promise.resolve();
 }
 siapkanAudio();
-['pointerdown','touchend','click','keydown'].forEach(function(j){
+['pointerdown','touchstart','touchend','click','keydown'].forEach(function(j){
  document.addEventListener(j,siapkanAudio,true);
 });
+document.addEventListener('visibilitychange',function(){if(!document.hidden)siapkanAudio();});
 
 function nadaTit(){
- var t=audioCtx.currentTime;
- var o=audioCtx.createOscillator(),g=audioCtx.createGain();
- o.type='square';o.frequency.value=2000;
- g.gain.setValueAtTime(0,t);
- g.gain.linearRampToValueAtTime(1,t+0.005);
- g.gain.setValueAtTime(1,t+0.19);
- g.gain.linearRampToValueAtTime(0,t+0.22);
- o.connect(g);g.connect(komp||audioCtx.destination);
- o.start(t);o.stop(t+0.23);
+ var t=audioCtx.currentTime,o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type='sine';o.frequency.value=NADA_HZ;
+ g.gain.setValueAtTime(0.0001,t);
+ g.gain.linearRampToValueAtTime(NADA_VOL,t+0.010);            /* naik halus */
+ g.gain.setValueAtTime(NADA_VOL,t+NADA_DETIK-0.050);
+ g.gain.linearRampToValueAtTime(0.0001,t+NADA_DETIK);          /* turun halus */
+ o.connect(g);g.connect(limiter||audioCtx.destination);
+ o.onended=function(){try{o.disconnect();g.disconnect();}catch(e){}};
+ o.start(t);o.stop(t+NADA_DETIK+0.02);
+}
+function bunyiCadangan(){
+ if(!audioCadangan)return;
+ try{audioCadangan.currentTime=0;var p=audioCadangan.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
 }
 function bunyiTit(){
- var bunyi=false;
+ if(sedangBunyi)return;            /* cegah bunyi bertumpuk */
+ sedangBunyi=true;
+ setTimeout(function(){sedangBunyi=false;},700);
  try{
-  if(audioCtx&&audioCtx.state==='running'){nadaTit();bunyi=true;}
-  else if(audioCtx){
-   siapkanAudio().then(function(){if(audioCtx.state==='running')nadaTit();});
+  if(audioCtx&&audioCtx.state==='running'){nadaTit();return;}
+  if(audioCtx){
+   /* masih terkunci: coba buka, kalau gagal pakai cadangan */
+   var sudah=false;
+   siapkanAudio().then(function(){
+    if(sudah)return;sudah=true;
+    if(audioCtx.state==='running')nadaTit();else bunyiCadangan();
+   });
+   setTimeout(function(){if(!sudah){sudah=true;bunyiCadangan();}},120);
+   return;
   }
  }catch(e){}
- if(!bunyi&&audioCadangan){
-  try{audioCadangan.currentTime=0;var p=audioCadangan.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
- }
+ bunyiCadangan();
 }
 
 function selesai(t){
  jalan=false;
- if(stream)stream.getTracks().forEach(function(x){x.stop();});
- bunyiTit();
+ bunyiTit();                                    /* bunyi dulu, baru kamera dimatikan */
+ setTimeout(function(){
+  if(stream)stream.getTracks().forEach(function(x){x.stop();});
+ },60);
  if(navigator.vibrate)try{navigator.vibrate(80);}catch(e){}
  var fr=document.querySelector('.frame');if(fr)fr.classList.add('ok');
  var q=new URLSearchParams(location.search),balik=q.get('balik'),lok=q.get('lokasi')||'',fs=q.get('fs')||'0';
  if(balik&&/^https:\/\/script\.google\.com\//.test(balik)){
   var tujuan=balik+(balik.indexOf('?')>-1?'&':'?')+'kode='+encodeURIComponent(t)+'&lokasi='+encodeURIComponent(lok)+'&fs='+fs;
   s('Terbaca: '+t+' — membuka barang...');
-  setTimeout(function(){location.replace(tujuan);},300);
+  setTimeout(function(){location.replace(tujuan);},500); /* beri waktu bunyi selesai */
   return;
  }
  document.getElementById('kode').textContent=t;
